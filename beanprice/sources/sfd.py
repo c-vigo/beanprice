@@ -18,7 +18,7 @@ class SfdApiError(ValueError):
     """An error from the SCIF API."""
 
 
-def _fetch_prices(fund_id: str) -> (Dict[str, source.SourcePrice], source.SourcePrice):
+def _fetch_prices(fund_id: str) -> tuple[Dict[str, source.SourcePrice], source.SourcePrice]:
     # Download file, or was it cached?
     filename = '/tmp/beanprice_sfd_{}.csv'.format(fund_id)
     path = Path(filename)
