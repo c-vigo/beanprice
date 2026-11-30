@@ -8,44 +8,66 @@ https://www.alphavantage.co/documentation/
 Example:
     https://amfunds.credit-suisse.com/ch/de/institutional/fund/history/CH0031341875
 
-Based on: https://github.com/buchen/portfolio/blob/effa5b7baf9a918e1b5fe83942ddc480e0fd48b9/name.abuchen.portfolio/src/name/abuchen/portfolio/online/impl/CSQuoteFeed.java
+Based on:
+https://github.com/buchen/portfolio/blob/effa5b7baf9a918e1b5fe83942ddc480e0fd48b9/name.abuchen.portfolio/src/name/abuchen/portfolio/online/impl/CSQuoteFeed.java
 
 """
-
+import logging
+import os
+import subprocess
+import time
 from decimal import Decimal
+from pathlib import Path
 from typing import Optional
+
 from dateutil.tz import tz
 from dateutil.parser import parse
-import logging
-import subprocess
+
 from beanprice import source
-from pathlib import Path
+
+# Where downloaded fund data is cached, and for how long (in seconds)
+CACHE_DIR = '/tmp'
+CACHE_TTL = 24 * 60 * 60
 
 
 class CsifApiError(ValueError):
     """An error from the CSIF API."""
 
 
+def _validate_response(response: str, ticker: str, link: str) -> None:
+    # Reject HTML error pages lacking the ticker's table row, so they
+    # are never cached
+    if response.find('<td>{}</td>'.format(ticker)) < 0:
+        raise CsifApiError('Server response has no data for ticker {} '
+                           'on URL {}'.format(ticker, link))
+
+
 def _fetch_response(ticker):
-    # Download file, or was it cached?
-    filename = '/tmp/beanprice_csif_{}.html'.format(ticker)
+    # Download file, or was it cached recently enough?
+    filename = os.path.join(CACHE_DIR, 'beanprice_csif_{}.html'.format(ticker))
     path = Path(filename)
-    if not path.is_file():
+    if not path.is_file() or time.time() - path.stat().st_mtime >= CACHE_TTL:
         logging.debug('Fetching data from server for ticker {}'.format(ticker))
-        # Fetch the HTML workbook, we have to use curl, see PortfolioPerformance documentation
-        link = 'https://amfunds.credit-suisse.com/ch/de/institutional/fund/history/{}?currency=CHF'.format(ticker)
+        # Fetch the HTML workbook, we have to use curl, see the
+        # PortfolioPerformance documentation
+        link = ('https://amfunds.credit-suisse.com/ch/de/institutional/'
+                'fund/history/{}?currency=CHF'.format(ticker))
         try:
             response = subprocess.check_output(['curl', '-s', link]).decode("utf-8")
-        except BaseException as e:
-            raise CsifApiError('Error connecting to server on URL {}'.format(link))
+        except BaseException as exc:
+            raise CsifApiError(
+                'Error connecting to server on URL {}'.format(link)) from exc
+
+        # Only cache a response that contains the ticker's data
+        _validate_response(response, ticker, link)
 
         # Save to file for future access
-        with open(path, "w") as text_file:
+        with open(path, "w", encoding='utf8') as text_file:
             text_file.write(response)
     else:
         # Read the response from text file
         logging.debug('Retrieving cached data for ticker {}'.format(ticker))
-        with open(path, "r") as text_file:
+        with open(path, "r", encoding='utf8') as text_file:
             response = text_file.read()
 
     # Find first occurrence of HTML tag "<td>IBAN</td>"
@@ -127,8 +149,9 @@ class Source(source.Source):
         # Parse value
         try:
             price = Decimal(response[pos:end_pos])
-        except BaseException as e:
-            raise CsifApiError('Error parsing price {} for date {}'.format(response[pos:end_pos], date_str))
+        except BaseException as exc:
+            raise CsifApiError('Error parsing price {} for date {}'.format(
+                response[pos:end_pos], date_str)) from exc
 
         logging.debug('Historical price: {} {}, {}'.format(price, currency, date_str))
         return source.SourcePrice(price, time, currency)
