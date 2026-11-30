@@ -605,7 +605,8 @@ def fetch_price(dprice: DatedPrice, swap_inverted: bool = False) -> Optional[dat
         try:
             srcprice = fetch_cached_price(source, psource.symbol, dprice.date)
         except MissingDate:
-            logging.debug("Missing date {} for symbol {}".format(dprice.date, psource.symbol))
+            logging.debug(
+                "Missing date {} for symbol {}".format(dprice.date, psource.symbol))
             return None
         if srcprice is not None:
             break
